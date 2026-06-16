@@ -15,17 +15,74 @@ const TYPES: { value: MedType; label: string; hint: string }[] = [
   { value: "as_needed", label: "As needed", hint: "No schedule — give it whenever it's needed." },
 ];
 
+type Repeat = "daily" | "every_other" | "every_n" | "weekdays";
+
+const REPEATS: { value: Repeat; label: string }[] = [
+  { value: "daily", label: "Every day" },
+  { value: "every_other", label: "Every other day" },
+  { value: "every_n", label: "Every N days" },
+  { value: "weekdays", label: "Specific days" },
+];
+
 interface Row {
   time: string;
-  days: number[]; // empty = every day
+  repeat: Repeat;
+  days: number[]; // for "weekdays"; empty = every day
+  intervalDays: number; // for "every_n" (>= 2)
+  startDate: string; // "" = none
+  endDate: string; // "" = none
+  showDates: boolean; // UI only — reveal the start/end date inputs
+}
+
+function newRow(time = "08:00"): Row {
+  return { time, repeat: "daily", days: [], intervalDays: 3, startDate: "", endDate: "", showDates: false };
 }
 
 function toRows(med?: MedicationWithSchedules): Row[] {
-  if (!med || med.schedules.length === 0) return [{ time: "08:00", days: [] }];
-  return med.schedules.map((s) => ({
-    time: s.time_of_day.slice(0, 5),
-    days: s.days_of_week ?? [],
-  }));
+  if (!med || med.schedules.length === 0) return [newRow()];
+  return med.schedules.map((s) => {
+    const interval = s.interval_days ?? 1;
+    const repeat: Repeat =
+      interval === 2
+        ? "every_other"
+        : interval > 2
+          ? "every_n"
+          : s.days_of_week && s.days_of_week.length > 0
+            ? "weekdays"
+            : "daily";
+    return {
+      time: s.time_of_day.slice(0, 5),
+      repeat,
+      days: s.days_of_week ?? [],
+      intervalDays: interval >= 2 ? interval : 3,
+      startDate: s.start_date ?? "",
+      endDate: s.end_date ?? "",
+      showDates: Boolean(s.start_date || s.end_date),
+    };
+  });
+}
+
+/** Plain-language description of a schedule row, shown under its inputs. */
+function rowSummary(row: Row): string {
+  const cadence =
+    row.repeat === "every_other"
+      ? "Every other day"
+      : row.repeat === "every_n"
+        ? `Every ${row.intervalDays} days`
+        : row.repeat === "weekdays"
+          ? row.days.length === 0 || row.days.length === 7
+            ? "Every day"
+            : "Selected days only"
+          : "Every day";
+  const range =
+    row.startDate && row.endDate
+      ? ` · ${row.startDate} to ${row.endDate}`
+      : row.startDate
+        ? ` · from ${row.startDate}`
+        : row.endDate
+          ? ` · until ${row.endDate}`
+          : "";
+  return cadence + range;
 }
 
 export function MedicationForm({
@@ -56,7 +113,7 @@ export function MedicationForm({
     if (p.unit) setUnit(p.unit);
     if (p.dose != null) setDose(String(p.dose));
     if (p.times && p.times.length > 0) {
-      setRows(p.times.map((t) => ({ time: t, days: [] })));
+      setRows(p.times.map((t) => newRow(t)));
       if (type === "as_needed") setType("fixed"); // a schedule implies it's scheduled
     }
   }
@@ -85,7 +142,14 @@ export function MedicationForm({
     formData.set(
       "schedules",
       JSON.stringify(
-        rows.map((r) => ({ time: r.time, days: r.days.length === 7 ? [] : r.days })),
+        rows.map((r) => ({
+          time: r.time,
+          days: r.repeat === "weekdays" && r.days.length < 7 ? r.days : [],
+          intervalDays:
+            r.repeat === "every_other" ? 2 : r.repeat === "every_n" ? Math.max(2, r.intervalDays) : 1,
+          startDate: r.startDate || null,
+          endDate: r.endDate || null,
+        })),
       ),
     );
     try {
@@ -194,6 +258,18 @@ export function MedicationForm({
                     onChange={(e) => updateRow(i, { time: e.target.value })}
                     className="input tnum flex-1"
                   />
+                  <select
+                    value={row.repeat}
+                    onChange={(e) => updateRow(i, { repeat: e.target.value as Repeat })}
+                    aria-label="Repeats"
+                    className="input w-auto flex-1"
+                  >
+                    {REPEATS.map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
                   {rows.length > 1 && (
                     <button
                       type="button"
@@ -205,38 +281,93 @@ export function MedicationForm({
                     </button>
                   )}
                 </div>
-                <div className="mt-3 flex justify-between gap-1">
-                  {DAY_LABELS.map((d, day) => {
-                    const on = row.days.length === 0 || row.days.includes(day);
-                    return (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => toggleDay(i, day)}
-                        aria-pressed={on}
-                        className={`tap size-8 rounded-full text-[0.8125rem] font-medium ${
-                          on ? "bg-accent text-accent-ink" : "bg-surface-2 text-muted"
-                        }`}
-                      >
-                        {d}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-2 text-[0.75rem] text-muted">
-                  {row.days.length === 0 ? "Every day" : "Selected days only"}
-                </p>
+
+                {row.repeat === "every_n" && (
+                  <div className="mt-3 flex items-center gap-2 text-sm text-muted">
+                    <span>Every</span>
+                    <input
+                      type="number"
+                      min={2}
+                      step={1}
+                      value={row.intervalDays}
+                      onChange={(e) =>
+                        updateRow(i, { intervalDays: Math.max(2, Number(e.target.value) || 2) })
+                      }
+                      aria-label="Interval in days"
+                      className="input tnum w-20"
+                    />
+                    <span>days</span>
+                  </div>
+                )}
+
+                {row.repeat === "weekdays" && (
+                  <div className="mt-3 flex justify-between gap-1">
+                    {DAY_LABELS.map((d, day) => {
+                      const on = row.days.length === 0 || row.days.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => toggleDay(i, day)}
+                          aria-pressed={on}
+                          className={`tap size-8 rounded-full text-[0.8125rem] font-medium ${
+                            on ? "bg-accent text-accent-ink" : "bg-surface-2 text-muted"
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {row.showDates ? (
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1 text-[0.75rem] text-muted">
+                      Starts
+                      <input
+                        type="date"
+                        value={row.startDate}
+                        onChange={(e) => updateRow(i, { startDate: e.target.value })}
+                        className="input tnum"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[0.75rem] text-muted">
+                      Ends
+                      <input
+                        type="date"
+                        value={row.endDate}
+                        onChange={(e) => updateRow(i, { endDate: e.target.value })}
+                        className="input tnum"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => updateRow(i, { showDates: true })}
+                    className="tap mt-2.5 text-[0.8125rem] font-medium text-accent"
+                  >
+                    + Add a date range
+                  </button>
+                )}
+
+                <p className="mt-2 text-[0.75rem] text-muted">{rowSummary(row)}</p>
               </div>
             ))}
           </div>
           <button
             type="button"
-            onClick={() => setRows((rs) => [...rs, { time: "20:00", days: [] }])}
+            onClick={() => setRows((rs) => [...rs, newRow("20:00")])}
             className="tap mt-2.5 inline-flex items-center gap-1.5 px-1 text-sm font-semibold text-accent"
           >
             <PlusIcon className="size-4" />
-            Add another time
+            Add another time or phase
           </button>
+          <p className="mt-1.5 px-1 text-[0.75rem] text-muted">
+            For a med whose cadence changes over time, add one row per phase — e.g. “every
+            day” ending in 3 weeks, plus “every other day” starting then.
+          </p>
 
           <div className="mt-4">
             <Field label="Remind me">

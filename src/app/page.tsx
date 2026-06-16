@@ -238,6 +238,7 @@ function RowBody({
 
 function DueRow({ slot: s, overdue }: { slot: DoseSlot; overdue?: boolean }) {
   const needsDose = s.medication.type === "variable" && s.plannedDose == null;
+  const scheduled = DateTime.fromISO(s.scheduledFor).setZone(appTimezone());
   const meta = (
     <>
       {overdue ? "Due · " : ""}
@@ -256,6 +257,8 @@ function DueRow({ slot: s, overdue }: { slot: DoseSlot; overdue?: boolean }) {
         defaultDose={s.plannedDose}
         unit={s.medication.unit}
         strength={s.medication.strength}
+        initialDate={scheduled.toISODate()!}
+        initialTime={scheduled.toFormat("HH:mm")}
       />
     </li>
   );

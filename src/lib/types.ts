@@ -19,6 +19,9 @@ export interface Schedule {
   medication_id: string;
   time_of_day: string; // "HH:MM:SS"
   days_of_week: number[] | null; // 0=Sun..6=Sat, null = every day
+  interval_days: number; // fire every N days from start_date (1 = daily)
+  start_date: string | null; // "YYYY-MM-DD" anchor / phase start; null = no lower bound
+  end_date: string | null; // "YYYY-MM-DD" last day this row applies, inclusive; null = forever
   created_at: string;
 }
 

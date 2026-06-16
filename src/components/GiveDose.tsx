@@ -74,9 +74,11 @@ export function GiveDose({
       setDose(defaultDose != null ? String(defaultDose) : "");
       setNotes("");
       setGivenBy(typeof window !== "undefined" ? localStorage.getItem(GIVER_KEY) ?? "" : "");
-      const { date, time } = nowParts();
-      setGivenDate(date);
-      setGivenTime(time);
+      // Default the "given at" to when the dose was supposed to be given (the
+      // scheduled slot, passed via initialDate/initialTime); fall back to now.
+      const now = nowParts();
+      setGivenDate(initialDate || now.date);
+      setGivenTime(initialTime || now.time);
     }
     setOpen(true);
   }
