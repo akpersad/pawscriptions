@@ -3,6 +3,24 @@
 _Status as of 2026-06-06. Initial build complete; runs and builds cleanly. A refinement
 round on branch `feature/refinement` added 8 features + a mobile fix (see below)._
 
+## Phased schedules round (branch `feature/variable-schedule-phases`)
+
+Builds clean (`npm run build`). Two changes:
+
+1. **Phased / interval schedules.** Each `schedules` row gains a cadence: `interval_days`
+   (every N days, 1 = daily), `start_date` (interval anchor / phase start), `end_date`
+   (inclusive phase end). The med form's per-time **Repeats** selector (Every day / Every
+   other day / Every N days / Specific days) + optional date range drives these. A cadence
+   that changes over time = multiple rows at the same time (e.g. daily-for-3-weeks +
+   every-other-day-thereafter). Resolved in `firesOn`; `buildDoseSlots` dedupes by dose time.
+2. **Scheduled doses default "time given" to the slot time** (not the current clock time);
+   still editable. Ad-hoc/unscheduled doses still default to now.
+
+**Schema:** three additive columns on `pawscriptions.schedules` (`interval_days`, `start_date`,
+`end_date`), applied to the live shared project via the MCP (migration
+`schedules_interval_cadence`, only `pawscriptions` touched) and mirrored in
+`supabase/schema.sql`. No new tables or deps. Existing rows default to daily-forever.
+
 ## Refinement round (branch `feature/refinement`)
 
 Builds and lints clean (`npm run build`, `npm run lint`). One commit per item:
@@ -118,8 +136,13 @@ curl -s -o /dev/null -w "%{http_code}\n" localhost:3000/api/cron/reminders     #
    counts.
 9. On the **new-med form**, tap **Scan label**, photograph a printed label → fields prefill
    for review (name may need fixing; that's expected).
-10. After deploy + Home Screen install: Settings → Enable reminders → Send test.
-11. Set a med's **Remind me** to "15 minutes before" and trigger the cron manually:
+10. **Phased schedule:** add a med with two rows at the same time — row 1 *Every day* ending
+    in ~3 weeks, row 2 *Every other day* starting then. Confirm Today shows it daily now, and
+    (spot-check by setting near-future dates) that it switches to every-other-day at the
+    boundary with no duplicate row. When you tap **Give** on a due dose, "Time given" should
+    prefill with the scheduled time.
+11. After deploy + Home Screen install: Settings → Enable reminders → Send test.
+12. Set a med's **Remind me** to "15 minutes before" and trigger the cron manually:
     `curl "https://<project>.vercel.app/api/cron/reminders?secret=$CRON_SECRET"`
     → expect a push ~15 min before the dose time, one combined push if several are due
     together, and `{"sent":0}` on the next call (deduped).
