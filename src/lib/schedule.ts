@@ -19,10 +19,38 @@ function parseTime(t: string): { hour: number; minute: number } {
   return { hour: Number(h), minute: Number(m) };
 }
 
-/** Does this schedule fire on the given weekday (0=Sun..6=Sat)? */
-function firesOn(schedule: Schedule, weekday0Sun: number): boolean {
-  if (!schedule.days_of_week || schedule.days_of_week.length === 0) return true;
-  return schedule.days_of_week.includes(weekday0Sun);
+/**
+ * Does this schedule fire on `day` (a local DateTime in the app tz)? Combines
+ * three constraints, all of which must pass:
+ *  - days_of_week: only the listed weekdays (null/empty = any weekday)
+ *  - start_date / end_date: the day must fall within the (inclusive) window
+ *  - interval_days: the day must be a whole multiple of N days from start_date
+ *    (1 = daily). With interval > 1 but no start_date, the cadence has no anchor
+ *    so we don't filter on it.
+ */
+function firesOn(schedule: Schedule, day: DateTime): boolean {
+  const weekday0Sun = day.weekday % 7; // luxon 1=Mon..7=Sun → 0=Sun..6=Sat
+  if (
+    schedule.days_of_week &&
+    schedule.days_of_week.length > 0 &&
+    !schedule.days_of_week.includes(weekday0Sun)
+  ) {
+    return false;
+  }
+
+  const dateKey = day.toISODate()!; // ISO dates compare correctly as strings
+  if (schedule.start_date && dateKey < schedule.start_date) return false;
+  if (schedule.end_date && dateKey > schedule.end_date) return false;
+
+  const interval = schedule.interval_days ?? 1;
+  if (interval > 1 && schedule.start_date) {
+    const anchor = DateTime.fromISO(schedule.start_date, { zone: day.zoneName! });
+    const elapsed = Math.round(
+      day.startOf("day").diff(anchor.startOf("day"), "days").days,
+    );
+    if (elapsed % interval !== 0) return false;
+  }
+  return true;
 }
 
 /** Absolute timestamp of a schedule's slot on a given local day. */
@@ -42,11 +70,12 @@ export function buildDoseSlots(
   day: DateTime = nowInAppTz(),
 ): DoseSlot[] {
   const localDay = day.setZone(appTimezone());
-  // luxon weekday: 1=Mon..7=Sun → convert to 0=Sun..6=Sat
-  const weekday0Sun = localDay.weekday % 7;
   const dateKey = localDay.toISODate();
 
   const slots: DoseSlot[] = [];
+  // Two phase rows can both fire on a boundary day at the same time; collapse
+  // those into a single slot per med + dose time.
+  const seen = new Set<string>();
 
   for (const med of meds) {
     if (!med.active || med.type === "as_needed") continue;
@@ -57,9 +86,12 @@ export function buildDoseSlots(
     const plannedDose = plan?.planned_dose ?? med.default_dose ?? null;
 
     for (const schedule of med.schedules) {
-      if (!firesOn(schedule, weekday0Sun)) continue;
+      if (!firesOn(schedule, localDay)) continue;
 
       const slot = slotDateTime(schedule.time_of_day, localDay);
+      const dedupeKey = `${med.id}|${slot.toMillis()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
       const scheduledFor = slot.toUTC().toISO()!;
 
       const log =

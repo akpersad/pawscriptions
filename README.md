@@ -137,9 +137,26 @@ project's ref. To use it:
   just type the actual amount when you log the dose.
 - **As needed** — no schedule; a “Give now” button logs it whenever you give it.
 
+## Schedules & cadence
+
+For Fixed and Variable meds, each **time** in the schedule editor has a **Repeats** setting:
+
+- **Every day** (the default), **Every other day**, **Every N days**, or **Specific days** of
+  the week.
+- An optional **date range** (Starts / Ends) bounds when that row applies.
+
+To handle a cadence that *changes over time*, add one row per phase. Example — "every day for
+3 weeks, then every other day after that" is two rows at the same time:
+
+1. *Every day*, ends 3 weeks out.
+2. *Every other day*, starts 3 weeks out.
+
+"Every other day" / "Every N days" counts from the row's start date.
+
 ## Logging doses
 
-- **Time given** is editable — log the *actual* time, not just when you opened the app.
+- **Time given** defaults to when the dose was *scheduled* (for a due dose) and is editable —
+  log the *actual* time, not just when you opened the app.
 - **Who gave it** is Andrew / Cindy / Other (Other lets you type a name).
 - Tap an already-given dose on **Today** to edit its amount, time, giver, or notes.
 - **Log a one-off dose** records something off-schedule: pick a known med or type a brand-new

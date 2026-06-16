@@ -9,6 +9,15 @@ import type { MedType } from "./types";
 interface ScheduleInput {
   time: string; // "HH:MM"
   days: number[] | null; // 0=Sun..6=Sat, null = every day
+  intervalDays: number; // fire every N days from startDate (1 = daily)
+  startDate: string | null; // "YYYY-MM-DD" anchor / phase start
+  endDate: string | null; // "YYYY-MM-DD" last day this row applies, inclusive
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function dateOrNull(v: unknown): string | null {
+  return typeof v === "string" && ISO_DATE.test(v) ? v : null;
 }
 
 function parseSchedules(raw: FormDataEntryValue | null): ScheduleInput[] {
@@ -18,10 +27,16 @@ function parseSchedules(raw: FormDataEntryValue | null): ScheduleInput[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((s) => s && typeof s.time === "string" && /^\d{2}:\d{2}/.test(s.time))
-      .map((s) => ({
-        time: s.time.slice(0, 5),
-        days: Array.isArray(s.days) && s.days.length > 0 ? s.days.map(Number) : null,
-      }));
+      .map((s) => {
+        const interval = Number(s.intervalDays);
+        return {
+          time: s.time.slice(0, 5),
+          days: Array.isArray(s.days) && s.days.length > 0 ? s.days.map(Number) : null,
+          intervalDays: Number.isFinite(interval) && interval >= 1 ? Math.floor(interval) : 1,
+          startDate: dateOrNull(s.startDate),
+          endDate: dateOrNull(s.endDate),
+        };
+      });
   } catch {
     return [];
   }
@@ -59,6 +74,14 @@ async function replaceSchedules(medicationId: string, schedules: ScheduleInput[]
         medication_id: medicationId,
         time_of_day: s.time,
         days_of_week: s.days,
+        interval_days: s.intervalDays,
+        // An interval cadence needs an anchor; default it to today if absent.
+        start_date:
+          s.startDate ??
+          (s.intervalDays > 1
+            ? DateTime.now().setZone(appTimezone()).toISODate()
+            : null),
+        end_date: s.endDate,
       })),
     );
     if (error) throw error;

@@ -13,7 +13,9 @@ const TYPE_LABEL: Record<string, string> = {
 
 function scheduleSummary(times: string[]): string {
   if (times.length === 0) return "No set times";
-  return times
+  // A med can have several rows at the same time (e.g. phased cadence), so the
+  // summary lists each distinct time once.
+  return [...new Set(times)]
     .map((t) => {
       const [h, m] = t.split(":").map(Number);
       const ampm = h >= 12 ? "PM" : "AM";

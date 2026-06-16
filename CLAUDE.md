@@ -44,9 +44,17 @@ accounts**. See README.md for setup/deploy and HANDOFF.md for status.
   medication form. The photo is never uploaded or stored — it stays in browser memory.
 
 ## Data model
-`medications` (type: fixed | variable | as_needed) → `schedules` (times + days) →
+`medications` (type: fixed | variable | as_needed) → `schedules` (times + days + cadence) →
 `dose_logs` (the audit trail). `daily_dose_plan` holds per-day amounts for variable meds.
 `push_subscriptions` + `notifications_sent` power reminders. Full DDL: `supabase/schema.sql`.
+
+A med's `type` describes the *dose amount* (variable = amount changes day to day), NOT its
+frequency. Frequency/cadence lives on `schedules` rows: `interval_days` (every N days, 1 =
+daily), `start_date` (interval anchor / phase start), `end_date` (inclusive phase end). A
+cadence that changes over time is modeled as multiple rows at the same `time_of_day` — e.g.
+"daily for 3 weeks then every other day" = an `interval_days=1` row ending in 3 weeks plus an
+`interval_days=2` row starting then. All of this resolves in `firesOn` in `lib/schedule.ts`;
+`buildDoseSlots` dedupes a med's slots by dose time so overlapping phases don't double up.
 
 Notable `medications` columns beyond the basics:
 - `strength` — optional descriptive label (e.g. "25 mg"), separate from `unit`/`default_dose`.

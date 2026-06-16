@@ -39,15 +39,29 @@ create table if not exists pawscriptions.medications (
 );
 
 -- Times of day a med is due (fixed & variable only) -----------------------------
+-- A med can have several schedule rows. Beyond weekly recurrence (days_of_week),
+-- a row supports interval cadence anchored to a date and an optional end date, so
+-- "every day for 3 weeks then every other day" is two rows at the same time:
+--   (interval_days 1, start today,        end today+21d)
+--   (interval_days 2, start today+21d,    end null)
 create table if not exists pawscriptions.schedules (
   id            uuid primary key default gen_random_uuid(),
   medication_id uuid not null references pawscriptions.medications(id) on delete cascade,
   time_of_day   time not null,                    -- e.g. 08:00, 20:00 (in APP_TIMEZONE)
   days_of_week  smallint[],                       -- null = every day; else 0=Sun..6=Sat
+  interval_days smallint not null default 1,      -- fire every N days from start_date (1 = daily)
+  start_date    date,                             -- anchor for the interval / phase start (null = no lower bound)
+  end_date      date,                             -- last day this row applies, inclusive (null = forever)
   created_at    timestamptz not null default now()
 );
 create index if not exists schedules_medication_id_idx
   on pawscriptions.schedules(medication_id);
+
+-- For existing deployments: add the cadence columns if they're missing.
+alter table pawscriptions.schedules
+  add column if not exists interval_days smallint not null default 1,
+  add column if not exists start_date date,
+  add column if not exists end_date date;
 
 -- The audit trail: every dose actually given ------------------------------------
 create table if not exists pawscriptions.dose_logs (
