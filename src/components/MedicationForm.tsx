@@ -102,6 +102,9 @@ export function MedicationForm({
   const [unit, setUnit] = useState(med?.unit ?? "pill");
   const [strength, setStrength] = useState(med?.strength ?? "");
   const [dose, setDose] = useState(med?.default_dose != null ? String(med.default_dose) : "");
+  const [concentration, setConcentration] = useState(
+    med?.concentration_units_per_ml != null ? String(med.concentration_units_per_ml) : "",
+  );
   const [instructions, setInstructions] = useState(med?.instructions ?? "");
 
   const showSchedule = type !== "as_needed";
@@ -229,6 +232,26 @@ export function MedicationForm({
             className="input"
             placeholder="e.g. 25 mg"
           />
+        </Field>
+
+        <Field label="Concentration (optional)">
+          <div className="flex items-center gap-2">
+            <input
+              name="concentration_units_per_ml"
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={concentration}
+              onChange={(e) => setConcentration(e.target.value)}
+              className="input tnum"
+              placeholder="e.g. 40"
+            />
+            <span className="shrink-0 text-[0.8125rem] text-muted">units / mL</span>
+          </div>
+          <p className="mt-1.5 text-[0.8125rem] text-muted">
+            For liquids dosed in units but bought by volume. U-40 insulin = 40 (a 10 mL
+            bottle = 400 units). Lets you log refills by the bottle. Leave blank otherwise.
+          </p>
         </Field>
 
         <Field label="Instructions (optional)">

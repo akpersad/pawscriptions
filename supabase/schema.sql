@@ -35,8 +35,25 @@ create table if not exists pawscriptions.medications (
   active       boolean not null default true,
   is_one_off   boolean not null default false,    -- ad-hoc med from a one-off dose; hidden from lists/pickers
   reminder_lead_minutes integer not null default 0, -- send the push this many minutes before dose time
+  -- Supply tracking (DERIVED, never a mutable counter): current on-hand =
+  -- quantity_at_refill minus the sum of given dose_amounts since refilled_at,
+  -- so logging / editing / undoing doses can never drift the count.
+  quantity_at_refill numeric,                      -- units on hand when last set (null = supply not tracked)
+  refilled_at        timestamptz,                  -- when that quantity was set / last refilled
+  low_supply_days    integer not null default 7,   -- alert when forecast days-of-supply remaining <= this
+  -- For liquids dosed in units but stocked by volume (insulin): units of drug
+  -- per mL, e.g. U-40 insulin = 40, so a 10 mL bottle = 400 units. dose_amount
+  -- and quantity_at_refill stay in dose units; this only converts mL -> units.
+  concentration_units_per_ml numeric,              -- null = supply tracked directly in the dose unit
   created_at   timestamptz not null default now()
 );
+
+-- For existing deployments: add the supply columns if they're missing.
+alter table pawscriptions.medications
+  add column if not exists quantity_at_refill numeric,
+  add column if not exists refilled_at timestamptz,
+  add column if not exists low_supply_days integer not null default 7,
+  add column if not exists concentration_units_per_ml numeric;
 
 -- Times of day a med is due (fixed & variable only) -----------------------------
 -- A med can have several schedule rows. Beyond weekly recurrence (days_of_week),
@@ -72,7 +89,9 @@ create table if not exists pawscriptions.dose_logs (
   dose_amount   numeric,
   unit          text,
   given_by      text,                              -- free attribution; no accounts
-  notes         text,
+  notes         text,                              -- doubles as the skip reason when status = 'skipped'
+  status        text not null default 'given'      -- 'given' (consumes supply) | 'skipped' (vomited / vet hold)
+                  check (status in ('given', 'skipped')),
   created_at    timestamptz not null default now()
 );
 create index if not exists dose_logs_medication_id_idx
@@ -83,6 +102,14 @@ create index if not exists dose_logs_given_at_idx
 create unique index if not exists dose_logs_slot_uniq
   on pawscriptions.dose_logs(medication_id, scheduled_for)
   where scheduled_for is not null;
+
+-- For existing deployments: add the skip status column if it's missing.
+alter table pawscriptions.dose_logs
+  add column if not exists status text not null default 'given';
+alter table pawscriptions.dose_logs
+  drop constraint if exists dose_logs_status_check;
+alter table pawscriptions.dose_logs
+  add constraint dose_logs_status_check check (status in ('given', 'skipped'));
 
 -- Planned dose for variable/tapering meds on a given day ------------------------
 create table if not exists pawscriptions.daily_dose_plan (
@@ -103,13 +130,23 @@ create table if not exists pawscriptions.push_subscriptions (
 );
 
 -- Dedupe so the per-minute cron doesn't re-send the same reminder ---------------
+-- A slot can be notified about more than once: the on-time reminder ('reminder')
+-- plus a later overdue nudge ('overdue'), each deduped independently by `kind`.
 create table if not exists pawscriptions.notifications_sent (
   id            uuid primary key default gen_random_uuid(),
   medication_id uuid not null references pawscriptions.medications(id) on delete cascade,
   scheduled_for timestamptz not null,
-  sent_at       timestamptz not null default now(),
-  unique(medication_id, scheduled_for)
+  kind          text not null default 'reminder',  -- 'reminder' (at fire time) | 'overdue' (escalation)
+  sent_at       timestamptz not null default now()
 );
+
+-- For existing deployments: add `kind` and widen the dedupe key to include it.
+alter table pawscriptions.notifications_sent
+  add column if not exists kind text not null default 'reminder';
+alter table pawscriptions.notifications_sent
+  drop constraint if exists notifications_sent_medication_id_scheduled_for_key;
+create unique index if not exists notifications_sent_med_slot_kind_uniq
+  on pawscriptions.notifications_sent(medication_id, scheduled_for, kind);
 
 -- Lock everything down to the service role only. -------------------------------
 alter table pawscriptions.medications        enable row level security;

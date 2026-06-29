@@ -143,3 +143,33 @@ export function TrashIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Supply — a pill bottle / vial. */
+export function BottleIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M9 3h6v2.5a2 2 0 0 1-.6 1.4L13 8.3V10h-2V8.3L9.6 6.9A2 2 0 0 1 9 5.5V3Z" />
+      <path d="M8 10h8a1 1 0 0 1 1 1v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a1 1 0 0 1 1-1Z" />
+      <path d="M10 14.5h4" />
+    </svg>
+  );
+}
+
+/** Skip — a dose deliberately not given (a circle with a slash). */
+export function SkipIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m6 6 12 12" />
+    </svg>
+  );
+}
+
+/** Download — for exporting history. */
+export function DownloadIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M12 4v11M8 11l4 4 4-4M5 19h14" />
+    </svg>
+  );
+}

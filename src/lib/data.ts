@@ -2,12 +2,14 @@ import "server-only";
 import { DateTime } from "luxon";
 import { getSupabase } from "./supabase";
 import { appTimezone } from "./env";
+import { supplyForecast } from "./schedule";
 import type {
   DailyDosePlan,
   DoseLog,
   Medication,
   MedicationWithSchedules,
   Schedule,
+  SupplyForecast,
 } from "./types";
 
 export async function getMedicationsWithSchedules(
@@ -99,6 +101,56 @@ export async function getDailyPlans(
     .eq("date", dateKey);
   if (error) throw error;
   return (data ?? []) as DailyDosePlan[];
+}
+
+/**
+ * Current supply outlook for each tracked med. On-hand is DERIVED, never stored:
+ * quantity_at_refill minus the sum of given dose_amounts since that med's
+ * refilled_at — so editing or undoing a dose self-corrects with no bookkeeping.
+ * Pass today's `plans` so variable meds forecast against today's planned dose.
+ */
+export async function getMedicationSupply(
+  meds: MedicationWithSchedules[],
+  plans: DailyDosePlan[] = [],
+  now: DateTime = DateTime.now().setZone(appTimezone()),
+): Promise<Map<string, SupplyForecast>> {
+  const result = new Map<string, SupplyForecast>();
+  const tracked = meds.filter(
+    (m) => m.quantity_at_refill != null && m.refilled_at != null,
+  );
+  if (tracked.length === 0) return result;
+
+  // One query covering every tracked med since the earliest refill; we then
+  // attribute each given dose to its med only if it falls on/after that med's
+  // own refill moment.
+  const earliest = tracked.map((m) => m.refilled_at!).sort()[0];
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("dose_logs")
+    .select("medication_id, dose_amount, given_at, status")
+    .in("medication_id", tracked.map((m) => m.id))
+    .eq("status", "given")
+    .not("dose_amount", "is", null)
+    .gte("given_at", earliest);
+  if (error) throw error;
+
+  const consumed = new Map<string, number>(tracked.map((m) => [m.id, 0]));
+  for (const row of (data ?? []) as Pick<
+    DoseLog,
+    "medication_id" | "dose_amount" | "given_at"
+  >[]) {
+    const med = tracked.find((m) => m.id === row.medication_id);
+    if (!med || row.dose_amount == null) continue;
+    if (DateTime.fromISO(row.given_at) >= DateTime.fromISO(med.refilled_at!)) {
+      consumed.set(med.id, consumed.get(med.id)! + Number(row.dose_amount));
+    }
+  }
+
+  for (const med of tracked) {
+    const onHand = (med.quantity_at_refill ?? 0) - consumed.get(med.id)!;
+    result.set(med.id, supplyForecast(med, onHand, plans, now));
+  }
+  return result;
 }
 
 export interface HistoryFilters {

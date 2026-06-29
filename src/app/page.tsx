@@ -2,17 +2,26 @@ import Link from "next/link";
 import { DateTime } from "luxon";
 import { AppShell } from "@/components/AppShell";
 import { GiveDose } from "@/components/GiveDose";
+import { SkipDose } from "@/components/SkipDose";
 import { AdHocDose } from "@/components/AdHocDose";
 import { UndoDose } from "@/components/UndoDose";
-import { CheckIcon, PawIcon, PlusIcon } from "@/components/icons";
+import {
+  BottleIcon,
+  CheckIcon,
+  PawIcon,
+  PlusIcon,
+  SkipIcon,
+} from "@/components/icons";
 import {
   getDailyPlans,
   getDoseLogsForDay,
+  getMedicationSupply,
   getMedicationsWithSchedules,
 } from "@/lib/data";
 import { buildDoseSlots, nowInAppTz } from "@/lib/schedule";
+import { supplyChipLabel } from "@/lib/supply";
 import { appTimezone } from "@/lib/env";
-import type { DoseLog, DoseSlot, Medication } from "@/lib/types";
+import type { DoseLog, DoseSlot, Medication, SupplyForecast } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -23,12 +32,22 @@ export default async function TodayPage() {
     getDoseLogsForDay(today),
     getDailyPlans(today.toISODate()!),
   ]);
+  const supply = await getMedicationSupply(meds, plans, today);
 
   const slots = buildDoseSlots(meds, logs, plans, today);
   // One-off ad-hoc meds are excluded from the regular as-needed section.
   const asNeeded = meds.filter((m) => m.type === "as_needed" && !m.is_one_off);
-  const given = slots.filter((s) => s.log);
+  const resolved = slots.filter((s) => s.log);
+  const given = resolved.filter((s) => s.log!.status !== "skipped");
+  const skipped = resolved.filter((s) => s.log!.status === "skipped");
   const outstanding = slots.filter((s) => !s.log);
+
+  // Meds running low or out (active, tracked) — surfaced as a banner up top.
+  const lowSupply = meds
+    .map((m) => ({ med: m as Medication, f: supply.get(m.id) }))
+    .filter((x): x is { med: Medication; f: SupplyForecast } =>
+      Boolean(x.f && (x.f.isLow || x.f.isOut)),
+    );
   const due = outstanding.filter((s) => DateTime.fromISO(s.scheduledFor) <= today);
   const later = outstanding.filter((s) => DateTime.fromISO(s.scheduledFor) > today);
 
@@ -64,9 +83,11 @@ export default async function TodayPage() {
           <Hero
             greeting={greeting}
             dateLabel={dateLabel}
-            given={given.length}
+            given={resolved.length}
             total={slots.length}
           />
+
+          {lowSupply.length > 0 && <SupplyBanner items={lowSupply} />}
 
           {due.length > 0 && (
             <Section title="Due now" tone="due">
@@ -88,6 +109,14 @@ export default async function TodayPage() {
             <Section title="Given">
               {given.map((s) => (
                 <GivenRow key={s.scheduleId + s.scheduledFor} slot={s} />
+              ))}
+            </Section>
+          )}
+
+          {skipped.length > 0 && (
+            <Section title="Skipped">
+              {skipped.map((s) => (
+                <SkippedRow key={s.scheduleId + s.scheduledFor} slot={s} />
               ))}
             </Section>
           )}
@@ -250,6 +279,14 @@ function DueRow({ slot: s, overdue }: { slot: DoseSlot; overdue?: boolean }) {
   return (
     <li className="dose-row">
       <RowBody name={s.medication.name} strength={s.medication.strength} meta={meta} tone={overdue ? "due" : undefined} />
+      <SkipDose
+        medicationId={s.medication.id}
+        medicationName={s.medication.name}
+        scheduledFor={s.scheduledFor}
+        strength={s.medication.strength}
+        initialDate={scheduled.toISODate()!}
+        initialTime={scheduled.toFormat("HH:mm")}
+      />
       <GiveDose
         medicationId={s.medication.id}
         medicationName={s.medication.name}
@@ -260,6 +297,73 @@ function DueRow({ slot: s, overdue }: { slot: DoseSlot; overdue?: boolean }) {
         initialDate={scheduled.toISODate()!}
         initialTime={scheduled.toFormat("HH:mm")}
       />
+    </li>
+  );
+}
+
+/* ---- Low-supply banner ---------------------------------------------------- */
+function SupplyBanner({
+  items,
+}: {
+  items: { med: Medication; f: SupplyForecast }[];
+}) {
+  const anyOut = items.some((i) => i.f.isOut);
+  return (
+    <section
+      className={`mb-6 rounded-card p-4 ${anyOut ? "bg-danger-soft" : "bg-warning-soft"}`}
+    >
+      <div className="flex items-center gap-2">
+        <span
+          className={`grid size-7 shrink-0 place-items-center rounded-full ${
+            anyOut ? "text-danger" : "text-warning"
+          }`}
+        >
+          <BottleIcon className="size-[1.15rem]" />
+        </span>
+        <h2 className={`text-sm font-semibold ${anyOut ? "text-danger" : "text-warning"}`}>
+          {anyOut ? "Out of stock" : "Running low"}
+        </h2>
+      </div>
+      <ul className="mt-2 flex flex-col gap-1">
+        {items.map(({ med, f }) => (
+          <li key={med.id}>
+            <Link
+              href={`/medications/${med.id}`}
+              className="tap flex items-center justify-between gap-3 rounded-row px-1 py-1 text-sm hover:bg-surface/40"
+            >
+              <span className="truncate font-medium text-ink">{med.name}</span>
+              <span className="tnum shrink-0 text-[0.8125rem] font-medium text-ink/80">
+                {supplyChipLabel(f, med.unit)}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function SkippedRow({ slot: s }: { slot: DoseSlot }) {
+  const log = s.log!;
+  return (
+    <li className="dose-row opacity-90">
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-2 text-muted">
+        <SkipIcon className="size-[1.1rem]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium text-ink">
+          {s.medication.name}
+          {s.medication.strength && (
+            <span className="ml-1.5 text-[0.8125rem] font-normal text-muted">{s.medication.strength}</span>
+          )}
+        </p>
+        <p className="tnum mt-0.5 truncate text-[0.8125rem] text-muted">
+          Skipped · {s.timeLabel}
+          {log.notes && ` · ${log.notes}`}
+          {log.given_by && ` · ${log.given_by}`}
+        </p>
+      </div>
+      <UndoDose logId={log.id} />
     </li>
   );
 }

@@ -35,10 +35,20 @@ accounts**. See README.md for setup/deploy and HANDOFF.md for status.
 - **Reminders** are sent by `app/api/cron/reminders/route.ts`, triggered by an external
   per-minute cron (cron-job.org). A slot's reminder fires at dose time minus the med's
   `reminder_lead_minutes` (`reminderFireTime` in `schedule.ts`). `notifications_sent`
-  dedupes per med+slot; insert-then-send so the unique constraint prevents double buzzes
-  across concurrent runs. Slots that fire together (same dose time) are grouped into one
-  push whose copy scales (1 = med + dose; 2 = "Dog: A and B"; 3+ = "Dog has N meds due");
-  the dog's name comes from `APP_DOG_NAME` (defaults to `Bodhi`).
+  dedupes per med+slot+**kind**; insert-then-send so the unique constraint prevents double
+  buzzes across concurrent runs. Slots that fire together (same dose time) are grouped into
+  one push whose copy scales (1 = med + dose; 2 = "Dog: A and B"; 3+ = "Dog has N meds due");
+  the dog's name comes from `APP_DOG_NAME` (defaults to `Bodhi`). The cron makes three passes
+  per run: on-time `reminder`s, an `overdue` escalation (default 30 min past dose time,
+  `?overdue=N`, 0 disables), and a once-daily `low_supply` digest at `?lowHour` (default 9) —
+  each `kind` deduped independently.
+- **Supply is derived, never a stored counter.** A med's on-hand = `quantity_at_refill` minus
+  the sum of *given* `dose_amount`s since `refilled_at`, so log/edit/undo/skip self-correct
+  with no bookkeeping in the dose write paths. `supplyForecast` (`schedule.ts`) walks the
+  schedule forward subtracting each day's real consumption, so days-left honors cadence + per-
+  day dose (30 pills at ½ once daily = 60 doses/60 days; ½ twice daily = 60 doses/30 days).
+  `getMedicationSupply` (data.ts) computes it; surfaced via `SupplyCard`, the meds-list chip,
+  the Today low-supply banner, and the cron's low-supply push.
 - **Label scanning** (`components/ScanLabel.tsx`) OCRs a med label client-side via
   `tesseract.js` (lazy-loaded) and `lib/parseLabel.ts` (pure heuristics) to prefill the
   medication form. The photo is never uploaded or stored — it stays in browser memory.
@@ -62,10 +72,18 @@ Notable `medications` columns beyond the basics:
 - `is_one_off` — set on ad-hoc meds auto-created from a one-off dose on Today; these are
   hidden from the medications list, the as-needed section, and pickers (but kept for history
   name resolution). Filter via `getMedicationsWithSchedules({ includeOneOff: false })`.
+- `quantity_at_refill` / `refilled_at` / `low_supply_days` — supply tracking (see the supply
+  bullet above). `null` quantity = supply not tracked for that med.
+- `concentration_units_per_ml` — for liquids dosed in **units** but stocked by **volume**
+  (insulin). U-40 insulin = `40`, so a 10 mL bottle = 400 units. `dose_amount` and
+  `quantity_at_refill` stay in dose units; the SupplyCard just lets you enter refills as mL
+  and converts (mL × concentration → units). `null` = track supply directly in the dose unit.
 
 `dose_logs.given_at` is the real time a dose was given (user-editable, interpreted in
-`APP_TIMEZONE`), distinct from `created_at`. Dose actions in `lib/actions.ts`: `logDose`,
-`editDose`, `logAdHocDose`, `undoDose`.
+`APP_TIMEZONE`), distinct from `created_at`. `dose_logs.status` is `given` | `skipped` — a
+skipped dose satisfies its slot (leaves "Due", suppresses reminders) but consumes no supply
+and isn't counted as given; the skip reason rides in `notes`. Dose actions in `lib/actions.ts`:
+`logDose`, `editDose`, `logAdHocDose`, `skipDose`, `undoDose`, plus `setSupply`/`clearSupply`.
 
 ## Conventions
 - TypeScript, Tailwind v4 (`.input` utility in `globals.css`), npm.

@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import { AppShell } from "@/components/AppShell";
 import { getHistory, getMedicationsWithSchedules } from "@/lib/data";
 import { appTimezone } from "@/lib/env";
-import { ChevronRightIcon, ClockIcon } from "@/components/icons";
+import { ChevronRightIcon, ClockIcon, DownloadIcon } from "@/components/icons";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +29,13 @@ export default async function HistoryPage({
 
   const nameOf = new Map(meds.map((m) => [m.id, m.name]));
 
+  // Export link carries the currently-applied filters.
+  const exportParams = new URLSearchParams();
+  if (med) exportParams.set("med", med);
+  if (from) exportParams.set("from", from);
+  if (to) exportParams.set("to", to);
+  const exportHref = `/api/export${exportParams.toString() ? `?${exportParams}` : ""}`;
+
   // Group by local date.
   const groups = new Map<string, typeof logs>();
   for (const log of logs) {
@@ -38,7 +45,21 @@ export default async function HistoryPage({
   }
 
   return (
-    <AppShell title="History">
+    <AppShell
+      title="History"
+      action={
+        logs.length > 0 ? (
+          <a
+            href={exportHref}
+            download
+            className="tap inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-2"
+          >
+            <DownloadIcon className="size-4" />
+            Export
+          </a>
+        ) : undefined
+      }
+    >
       <form className="mb-6 flex flex-col gap-2.5 rounded-card bg-surface p-3.5 shadow-[var(--shadow-sm)]">
         <select name="med" defaultValue={med ?? ""} className="input">
           <option value="">All medications</option>
@@ -77,33 +98,43 @@ export default async function HistoryPage({
                 {date}
               </h2>
               <ul className="overflow-hidden rounded-card bg-surface shadow-[var(--shadow-sm)]">
-                {items.map((log, i) => (
-                  <li
-                    key={log.id}
-                    className={`flex items-start gap-3 px-4 py-3 ${i > 0 ? "border-t border-border" : ""}`}
-                  >
-                    <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />
-                    <div className="min-w-0 flex-1">
-                      <Link
-                        href={`/history/${log.medication_id}`}
-                        className="tap inline-flex max-w-full items-center gap-1 font-medium text-ink hover:text-accent"
-                      >
-                        <span className="truncate">{nameOf.get(log.medication_id) ?? "—"}</span>
-                        <ChevronRightIcon className="size-4 shrink-0 text-faint" />
-                      </Link>
-                      {log.notes && <p className="mt-0.5 text-[0.8125rem] text-muted">{log.notes}</p>}
-                      {log.given_by && (
-                        <p className="mt-0.5 text-[0.75rem] text-faint">by {log.given_by}</p>
-                      )}
-                    </div>
-                    <div className="tnum shrink-0 text-right text-[0.8125rem] text-muted">
-                      <p>{DateTime.fromISO(log.given_at).setZone(tz).toFormat("h:mm a")}</p>
-                      {log.dose_amount != null && (
-                        <p className="text-faint">{log.dose_amount} {log.unit ?? ""}</p>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                {items.map((log, i) => {
+                  const isSkipped = log.status === "skipped";
+                  return (
+                    <li
+                      key={log.id}
+                      className={`flex items-start gap-3 px-4 py-3 ${i > 0 ? "border-t border-border" : ""}`}
+                    >
+                      <span
+                        aria-hidden
+                        className={`mt-1.5 size-1.5 shrink-0 rounded-full ${isSkipped ? "bg-faint" : "bg-accent"}`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          href={`/history/${log.medication_id}`}
+                          className="tap inline-flex max-w-full items-center gap-1 font-medium text-ink hover:text-accent"
+                        >
+                          <span className="truncate">{nameOf.get(log.medication_id) ?? "—"}</span>
+                          <ChevronRightIcon className="size-4 shrink-0 text-faint" />
+                        </Link>
+                        {log.notes && <p className="mt-0.5 text-[0.8125rem] text-muted">{log.notes}</p>}
+                        {log.given_by && (
+                          <p className="mt-0.5 text-[0.75rem] text-faint">by {log.given_by}</p>
+                        )}
+                      </div>
+                      <div className="tnum shrink-0 text-right text-[0.8125rem] text-muted">
+                        <p>{DateTime.fromISO(log.given_at).setZone(tz).toFormat("h:mm a")}</p>
+                        {isSkipped ? (
+                          <p className="font-medium text-faint">Skipped</p>
+                        ) : (
+                          log.dose_amount != null && (
+                            <p className="text-faint">{log.dose_amount} {log.unit ?? ""}</p>
+                          )
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))}
