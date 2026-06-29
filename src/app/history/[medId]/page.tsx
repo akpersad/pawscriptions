@@ -27,13 +27,15 @@ export default async function MedicationHistoryPage({
 
   const logs = await getHistory({ medicationId: medId, limit: 1000 });
 
-  // Summary stats, all in app tz.
+  // Summary stats, all in app tz. Counts reflect doses actually given (skips
+  // are recorded but don't count as a dose administered).
   const now = nowInAppTz();
   const since7 = now.minus({ days: 7 });
   const since30 = now.minus({ days: 30 });
+  const givenLogs = logs.filter((l) => l.status !== "skipped");
   const count = (since: DateTime) =>
-    logs.filter((l) => DateTime.fromISO(l.given_at) >= since).length;
-  const last = logs[0]; // getHistory returns newest first
+    givenLogs.filter((l) => DateTime.fromISO(l.given_at) >= since).length;
+  const last = givenLogs[0]; // most recent dose actually given
   const lastLabel = last
     ? DateTime.fromISO(last.given_at).setZone(tz).toFormat("LLL d, h:mm a")
     : "—";
@@ -63,7 +65,7 @@ export default async function MedicationHistoryPage({
         <div className="mt-3 grid grid-cols-3 gap-2 text-center">
           <Stat value={count(since7)} label="last 7 days" />
           <Stat value={count(since30)} label="last 30 days" />
-          <Stat value={logs.length} label="all time" />
+          <Stat value={givenLogs.length} label="all time" />
         </div>
       </section>
 
@@ -90,12 +92,19 @@ export default async function MedicationHistoryPage({
                     key={log.id}
                     className={`flex items-start gap-3 px-4 py-3 ${i > 0 ? "border-t border-border" : ""}`}
                   >
-                    <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />
+                    <span
+                      aria-hidden
+                      className={`mt-1.5 size-1.5 shrink-0 rounded-full ${log.status === "skipped" ? "bg-faint" : "bg-accent"}`}
+                    />
                     <div className="min-w-0 flex-1">
                       <p className="tnum font-medium text-ink">
                         {DateTime.fromISO(log.given_at).setZone(tz).toFormat("h:mm a")}
-                        {log.dose_amount != null && (
-                          <span className="font-normal text-muted"> · {log.dose_amount} {log.unit ?? med.unit}</span>
+                        {log.status === "skipped" ? (
+                          <span className="font-normal text-faint"> · Skipped</span>
+                        ) : (
+                          log.dose_amount != null && (
+                            <span className="font-normal text-muted"> · {log.dose_amount} {log.unit ?? med.unit}</span>
+                          )
                         )}
                       </p>
                       {log.notes && <p className="mt-0.5 text-[0.8125rem] text-muted">{log.notes}</p>}

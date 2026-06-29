@@ -1,7 +1,18 @@
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
-import { getMedicationsWithSchedules } from "@/lib/data";
-import { ChevronRightIcon, PawIcon, PlusIcon } from "@/components/icons";
+import {
+  getDailyPlans,
+  getMedicationSupply,
+  getMedicationsWithSchedules,
+} from "@/lib/data";
+import { nowInAppTz } from "@/lib/schedule";
+import { supplyChipLabel } from "@/lib/supply";
+import {
+  BottleIcon,
+  ChevronRightIcon,
+  PawIcon,
+  PlusIcon,
+} from "@/components/icons";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +38,9 @@ function scheduleSummary(times: string[]): string {
 
 export default async function MedicationsPage() {
   const meds = await getMedicationsWithSchedules({ includeOneOff: false });
+  const now = nowInAppTz();
+  const plans = await getDailyPlans(now.toISODate()!);
+  const supply = await getMedicationSupply(meds, plans, now);
 
   return (
     <AppShell
@@ -81,8 +95,28 @@ export default async function MedicationsPage() {
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
+                  {(() => {
+                    const f = supply.get(m.id);
+                    if (!f) return null;
+                    const danger = f.isOut;
+                    const warn = f.isLow;
+                    return (
+                      <span
+                        className={`tnum mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.6875rem] font-medium ${
+                          danger
+                            ? "bg-danger-soft text-danger"
+                            : warn
+                              ? "bg-warning-soft text-warning"
+                              : "bg-surface-2 text-muted"
+                        }`}
+                      >
+                        <BottleIcon className="size-3" />
+                        {supplyChipLabel(f, m.unit)}
+                      </span>
+                    );
+                  })()}
                 </div>
-                <ChevronRightIcon className="size-5 shrink-0 text-faint" />
+                <ChevronRightIcon className="size-5 shrink-0 self-start text-faint" />
               </Link>
             </li>
           ))}

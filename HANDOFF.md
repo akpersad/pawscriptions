@@ -3,6 +3,45 @@
 _Status as of 2026-06-06. Initial build complete; runs and builds cleanly. A refinement
 round on branch `feature/refinement` added 8 features + a mobile fix (see below)._
 
+## Supply / skip / escalation / export round (branch `design/ui-ux-mastery`, 2026-06-29)
+
+Builds + lints clean (`npm run build`, `npm run lint`). Implemented four of the five
+`FUTURE_FEATURES.md` items (weight log declined — the vet tracks weight). All schema
+changes are additive, applied to the live shared project via the Supabase MCP
+(migration `pawscriptions_supply_skip_escalation`, only `pawscriptions` touched) and
+mirrored in `supabase/schema.sql`.
+
+1. **Supply / refill tracking + days-of-supply forecast.** Supply is **derived, never a
+   stored counter**: on-hand = `quantity_at_refill` − sum of *given* `dose_amount`s since
+   `refilled_at`, so every dose mutation (log/edit/undo/skip) self-corrects. `supplyForecast`
+   (`lib/schedule.ts`) walks the schedule forward subtracting each day's real consumption, so
+   the days-left math honors cadence and per-day dose — 30 pills at ½/day once daily = 60
+   doses / 60 days; ½ twice daily = 60 doses / **30 days**. New columns on `medications`:
+   `quantity_at_refill`, `refilled_at`, `low_supply_days`. New: `getMedicationSupply` (data),
+   `SupplyCard` (detail page), `setSupply`/`clearSupply` actions, supply chip on the meds list,
+   low-supply banner on Today.
+2. **Skip-with-reason.** `dose_logs.status` (`given` | `skipped`). Skip path in the dose
+   sheet; reason → `notes`. Skipped doses satisfy the slot (leave Due, suppress reminders),
+   consume no supply, and don't count as given. Distinct rows on Today/History; "Skipped" in CSV.
+3. **Overdue escalation.** `escalationSlots` + a second cron pass (default 30 min past dose
+   time, `?overdue=N`, 0 disables). `notifications_sent.kind` (`reminder`|`overdue`|`low_supply`)
+   replaces the old 2-col unique with a 3-col one so each kind dedupes independently.
+4. **CSV export for the vet.** `GET /api/export` (cookie-gated), honors History filters,
+   "Export" button in the History header.
+5. **Low-supply push** — once-daily digest from the reminders cron at `?lowHour` (default 9),
+   deduped per med per day via `kind='low_supply'`.
+
+6. **Insulin / volume-stocked supply.** `medications.concentration_units_per_ml` (e.g. U-40
+   insulin = 40 units/mL). The med is dosed in units; the Supply card lets you refill by mL
+   (a 10 mL bottle = 400 units) and converts to units for the forecast. `dose_amount` and
+   `quantity_at_refill` stay in dose units. Set the concentration on the med form.
+
+**Smoke test live:** set a quantity on a med's detail page (e.g. 30 pills, dose ½) → the
+Supply card shows "60 days left · 30 pills · ≈60 doses". For insulin, set unit `unit`,
+concentration `40`, dose e.g. `4`, schedule twice daily, then Supply → enter `10` mL → it
+reads ≈"50 days left · 400 units · 10 mL". Skip a due dose → it moves to a "Skipped" section
+and the slot's reminder won't fire. Export from History → a CSV downloads.
+
 ## Phased schedules round (branch `feature/variable-schedule-phases`)
 
 Builds clean (`npm run build`). Two changes:

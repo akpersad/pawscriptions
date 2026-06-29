@@ -104,6 +104,7 @@ export async function createMedication(formData: FormData) {
       instructions: String(formData.get("instructions") ?? "").trim() || null,
       reminder_lead_minutes:
         type === "as_needed" ? 0 : numOrNull(formData.get("reminder_lead_minutes")) ?? 0,
+      concentration_units_per_ml: numOrNull(formData.get("concentration_units_per_ml")),
       active: true,
     })
     .select("id")
@@ -133,6 +134,7 @@ export async function updateMedication(id: string, formData: FormData) {
       instructions: String(formData.get("instructions") ?? "").trim() || null,
       reminder_lead_minutes:
         type === "as_needed" ? 0 : numOrNull(formData.get("reminder_lead_minutes")) ?? 0,
+      concentration_units_per_ml: numOrNull(formData.get("concentration_units_per_ml")),
     })
     .eq("id", id);
   if (error) throw error;
@@ -245,6 +247,72 @@ export async function editDose(logId: string, formData: FormData) {
   if (error) throw error;
   revalidatePath("/");
   revalidatePath("/history");
+}
+
+/**
+ * Mark a scheduled slot as deliberately skipped (vomited it back up, vet said
+ * hold) rather than simply missed. A skipped dose satisfies its slot — so it
+ * leaves "Due" and suppresses reminders — but records no amount and consumes no
+ * supply. The reason rides along in `notes`.
+ */
+export async function skipDose(formData: FormData) {
+  const supabase = getSupabase();
+  const scheduledFor = String(formData.get("scheduled_for") ?? "").trim();
+  const givenAt = buildGivenAt(formData.get("given_date"), formData.get("given_time"));
+  const { error } = await supabase.from("dose_logs").insert({
+    medication_id: String(formData.get("medication_id")),
+    scheduled_for: scheduledFor || null,
+    ...(givenAt ? { given_at: givenAt } : {}),
+    dose_amount: null,
+    unit: null,
+    given_by: String(formData.get("given_by") ?? "").trim() || null,
+    notes: String(formData.get("notes") ?? "").trim() || null,
+    status: "skipped",
+  });
+  // Unique-violation on (medication_id, scheduled_for) means it was already logged.
+  if (error && error.code !== "23505") throw error;
+  revalidatePath("/");
+  revalidatePath("/history");
+}
+
+/**
+ * Set / refill a med's supply. Every save re-anchors to now ("here's what I have
+ * right now"), so on-hand is derived going forward as this quantity minus doses
+ * given since. Also updates the low-supply day threshold.
+ */
+export async function setSupply(medId: string, formData: FormData) {
+  const supabase = getSupabase();
+  const quantity = numOrNull(formData.get("quantity"));
+  if (quantity == null || quantity < 0) {
+    throw new Error("Enter the quantity on hand.");
+  }
+  const lowDaysRaw = numOrNull(formData.get("low_supply_days"));
+  const lowDays = lowDaysRaw != null && lowDaysRaw >= 0 ? Math.floor(lowDaysRaw) : 7;
+  const { error } = await supabase
+    .from("medications")
+    .update({
+      quantity_at_refill: quantity,
+      refilled_at: new Date().toISOString(),
+      low_supply_days: lowDays,
+    })
+    .eq("id", medId);
+  if (error) throw error;
+  revalidatePath("/");
+  revalidatePath("/medications");
+  revalidatePath(`/medications/${medId}`);
+}
+
+/** Stop tracking a med's supply (clears the on-hand quantity + refill anchor). */
+export async function clearSupply(medId: string) {
+  const supabase = getSupabase();
+  const { error } = await supabase
+    .from("medications")
+    .update({ quantity_at_refill: null, refilled_at: null })
+    .eq("id", medId);
+  if (error) throw error;
+  revalidatePath("/");
+  revalidatePath("/medications");
+  revalidatePath(`/medications/${medId}`);
 }
 
 export async function undoDose(logId: string) {
